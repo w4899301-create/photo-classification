@@ -1,0 +1,4 @@
+CREATE DATABASE auth_db;
+CREATE DATABASE submissions_db;
+GRANT ALL PRIVILEGES ON DATABASE auth_db TO platform;
+GRANT ALL PRIVILEGES ON DATABASE submissions_db TO platform;

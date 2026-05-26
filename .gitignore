@@ -1,0 +1,6 @@
+﻿dev_uploads/
+services/auth/dev_auth.db
+services/submissions/dev_submissions.db
+.env
+*.pyc
+__pycache__/

@@ -1,0 +1,110 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb -p local/photos || true;
+      mc anonymous set download local/photos;
+      exit 0;
+      "
+
+  auth-service:
+    build: ./services/auth
+    environment:
+      DATABASE_URL: postgresql://platform:platform@postgres:5432/auth_db
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  classifier-service:
+    build: ./services/classifier
+    ports:
+      - "8003:8003"
+
+  submission-service:
+    build: ./services/submissions
+    environment:
+      DATABASE_URL: postgresql://platform:platform@postgres:5432/submissions_db
+      JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-in-production}
+      CLASSIFIER_SERVICE_URL: http://classifier-service:8003
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: photos
+      S3_PUBLIC_BASE_URL: http://localhost:9000/photos
+      MAX_SUBMISSIONS_PER_USER: ${MAX_SUBMISSIONS_PER_USER:-10}
+      MAX_PHOTO_SIZE_MB: ${MAX_PHOTO_SIZE_MB:-5}
+      RATE_LIMIT_SUBMISSIONS_PER_HOUR: ${RATE_LIMIT_SUBMISSIONS_PER_HOUR:-100}
+    ports:
+      - "8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+      classifier-service:
+        condition: service_started
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - auth-service
+      - submission-service
+
+  seed-admin:
+    build: ./services/auth
+    profiles: ["setup"]
+    environment:
+      DATABASE_URL: postgresql://platform:platform@postgres:5432/auth_db
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-adminpass123}
+    command: python /scripts/seed_admin.py
+    volumes:
+      - ./scripts/seed_admin.py:/scripts/seed_admin.py:ro
+    depends_on:
+      auth-service:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  minio_data:

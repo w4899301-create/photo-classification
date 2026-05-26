@@ -1,0 +1,166 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: photo-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+        - name: auth
+          image: ghcr.io/OWNER/REPO/auth:latest
+          ports:
+            - containerPort: 8001
+          env:
+            - name: DATABASE_URL
+              value: postgresql://platform:$(POSTGRES_PASSWORD)@postgres:5432/auth_db
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: JWT_SECRET
+          envFrom:
+            - secretRef:
+                name: platform-secrets
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: photo-platform
+spec:
+  selector:
+    app: auth-service
+  ports:
+    - port: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: classifier-service
+  namespace: photo-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: classifier-service
+  template:
+    metadata:
+      labels:
+        app: classifier-service
+    spec:
+      containers:
+        - name: classifier
+          image: ghcr.io/OWNER/REPO/classifier:latest
+          ports:
+            - containerPort: 8003
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: classifier-service
+  namespace: photo-platform
+spec:
+  selector:
+    app: classifier-service
+  ports:
+    - port: 8003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: submission-service
+  namespace: photo-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: submission-service
+  template:
+    metadata:
+      labels:
+        app: submission-service
+    spec:
+      containers:
+        - name: submissions
+          image: ghcr.io/OWNER/REPO/submissions:latest
+          ports:
+            - containerPort: 8002
+          env:
+            - name: DATABASE_URL
+              value: postgresql://platform:$(POSTGRES_PASSWORD)@postgres:5432/submissions_db
+            - name: CLASSIFIER_SERVICE_URL
+              value: http://classifier-service:8003
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: JWT_SECRET
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: submission-service
+  namespace: photo-platform
+spec:
+  selector:
+    app: submission-service
+  ports:
+    - port: 8002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: photo-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: ghcr.io/OWNER/REPO/frontend:latest
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: photo-platform
+spec:
+  type: LoadBalancer
+  selector:
+    app: frontend
+  ports:
+    - port: 80
+      targetPort: 80
